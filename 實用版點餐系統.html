@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>實際商用即時點餐與收銀系統</title>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+    <style>
+        body { font-family: sans-serif; margin: 20px; background: #f3f4f6; display: flex; gap: 20px; flex-wrap: wrap; justify-content: center; }
+        .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); flex: 1; min-width: 320px; max-width: 450px; }
+        h2 { border-bottom: 3px solid #6366f1; padding-bottom: 8px; margin-top: 0; }
+        .dish-item { display: flex; justify-content: space-between; align-items: center; padding: 10px; border: 1px solid #eee; margin-bottom: 8px; border-radius: 6px; }
+        .btn { background: #6366f1; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-weight: bold; }
+        .btn-danger { background: #ef4444; }
+        .btn-success { background: #10b981; }
+        .form-control { padding: 6px; border: 1px solid #ccc; border-radius: 4px; width: 80px; }
+    </style>
+</head>
+<body>
+
+    <div class="card">
+        <h2>📱 顧客點餐 (桌號: A1)</h2>
+        <div id="customer-menu">載入雲端菜單中...</div>
+        <hr>
+        <h3>🛒 購物車</h3>
+        <ul id="cart"></ul>
+        <p>總計: <strong id="cart-total" style="color:red; font-size:1.2em;">$0</strong></p>
+        <button class="btn" style="width:100%;" onclick="submitOrder()">送出訂單</button>
+    </div>
+
+    <div class="card" style="background: #f0fdf4;">
+        <h2>🖥️ 內外場收銀與出餐</h2>
+        <div style="margin-bottom:10px;">今日總營收: <strong id="revenue" style="color:green;">$0</strong></div>
+        <div id="kitchen-orders">等待新訂單...</div>
+    </div>
+
+    <div class="card" style="background: #fffbeb;">
+        <h2>⚙️ 店家管理後台</h2>
+        <h3>編輯菜單 (修改後自動同步)</h3>
+        <div id="admin-menu"></div>
+        <hr>
+        <h3>新增品項</h3>
+        <input type="text" id="new-name" placeholder="品項名稱" style="width:120px; padding:6px;">
+        <input type="number" id="new-price" placeholder="價格" class="form-control">
+        <button class="btn btn-success" onclick="addNewDish()">新增</button>
+    </div>
+
+    <script>
+        // === ⚠️ 步驟二：請在這裡貼上您的 Google Firebase 網址 ⚠️ ===
+        const firebaseConfig = {
+            databaseURL: "https://my-order-app-54a61-default-rtdb.firebaseio.com/"
+        };
+        
+        // 初始化 Firebase
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.database();
+
+        let currentMenu = [];
+        let shoppingCart = [];
+
+        // === 核心機制：即時監聽雲端資料庫 ===
+        // 1. 監聽菜單變化
+        db.ref('menu').on('value', (snapshot) => {
+            currentMenu = snapshot.val() || [];
+            // 如果雲端完全沒資料，初始化一筆預設菜單
+            if (currentMenu.length === 0) {
+                currentMenu = [
+                    { id: 0, name: "經典牛肉麵", price: 150, available: true },
+                    { id: 1, name: "古早味滷肉飯", price: 50, available: true }
+                ];
+                db.ref('menu').set(currentMenu);
+            }
+            renderCustomerMenu();
+            renderAdminMenu();
+        });
+
+        // 2. 監聽訂單與營收變化
+        db.ref('orders').on('value', (snapshot) => {
+            const orders = snapshot.val() || {};
+            renderOrders(orders);
+        });
+        db.ref('revenue').on('value', (snapshot) => {
+            document.getElementById('revenue').innerText = `$${snapshot.val() || 0}`;
+        });
+
+        // === 顧客端邏輯 ===
+        function renderCustomerMenu() {
+            const container = document.getElementById('customer-menu');
+            container.innerHTML = currentMenu.map(item => `
+                <div class="dish-item">
+                    <span>${item.name} ($${item.price}) ${item.available ? '' : '<b style="color:red;">[售完]</b>'}</span>
+                    <button class="btn" onclick="addToCart('${item.name}', ${item.price})" ${item.available ? '' : 'disabled'}>點餐</button>
+                </div>
+            `).join('');
+        }
+        function addToCart(name, price) {
+            shoppingCart.push({ name, price });
+            updateCartUI();
+        }
+        function updateCartUI() {
+            const cartList = document.getElementById('cart');
+            const totalText = document.getElementById('cart-total');
+            cartList.innerHTML = shoppingCart.map((i, idx) => `<li>${i.name} - $${i.price} <button class="btn btn-danger" style="padding:2px 5px;font-size:10px;" onclick="removeFromCart(${idx})">刪</button></li>`).join('');
+            totalText.innerText = `$${shoppingCart.reduce((s, i) => s + i.price, 0)}`;
+        }
+        function removeFromCart(idx) { shoppingCart.splice(idx, 1); updateCartUI(); }
+        function submitOrder() {
+            if(shoppingCart.length === 0) return alert('購物車是空的！');
+            const total = shoppingCart.reduce((s, i) => s + i.price, 0);
+            db.ref('orders').push({
+                table: 'A1',
+                items: shoppingCart,
+                total: total,
+                time: new Date().toLocaleTimeString()
+            });
+            shoppingCart = [];
+            updateCartUI();
+            alert('訂單已送上雲端！');
+        }
+
+        // === 內外場收銀邏輯 ===
+        function renderOrders(ordersObject) {
+            const container = document.getElementById('kitchen-orders');
+            const keys = Object.keys(ordersObject);
+            if(keys.length === 0) { container.innerHTML = '目前沒有新訂單'; return; }
+            
+            container.innerHTML = keys.map(key => {
+                const order = ordersObject[key];
+                return `
+                    <div style="background:white; padding:10px; margin-bottom:10px; border-radius:6px; border-left:5px solid #10b981;">
+                        <h4>${order.table}桌 <small>(${order.time})</small></h4>
+                        <ul>${order.items.map(i => `<li>${i.name}</li>`).join('')}</ul>
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <strong>金額: $${order.total}</strong>
+                            <button class="btn btn-success" onclick="completeOrder('${key}', ${order.total})">收銀/出餐完成</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+        function completeOrder(key, total) {
+            db.ref('orders/' + key).remove(); // 從即時看板移除
+            db.ref('revenue').transaction((current) => (current || 0) + total); // 累加營收
+        }
+
+        // === 後台管理邏輯 ===
+        function renderAdminMenu() {
+            const container = document.getElementById('admin-menu');
+            container.innerHTML = currentMenu.map((item, idx) => `
+                <div class="dish-item">
+                    <input type="text" value="${item.name}" style="width:100px;" onchange="updateMenu(${idx}, 'name', this.value)">
+                    <input type="number" value="${item.price}" class="form-control" onchange="updateMenu(${idx}, 'price', Number(this.value))">
+                    <label><input type="checkbox" ${item.available ? 'checked' : ''} onchange="updateMenu(${idx}, 'available', this.checked)"> 販售</label>
+                </div>
+            `).join('');
+        }
+        function updateMenu(idx, field, value) {
+            currentMenu[idx][field] = value;
+            db.ref('menu').set(currentMenu); // 傳上雲端，所有人瞬間同步
+        }
+        function addNewDish() {
+            const name = document.getElementById('new-name').value;
+            const price = Number(document.getElementById('new-price').value);
+            if(!name || !price) return alert('請填寫完整資訊');
+            currentMenu.push({ id: Date.now(), name, price, available: true });
+            db.ref('menu').set(currentMenu);
+            document.getElementById('new-name').value = '';
+            document.getElementById('new-price').value = '';
+        }
+    </script>
+</body>
+</html>
